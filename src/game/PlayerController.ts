@@ -13,6 +13,7 @@ const MAX_WALKABLE_GRADE = 0.9;
 const _forward = new THREE.Vector3();
 const _right = new THREE.Vector3();
 const _moveDir = new THREE.Vector3();
+const _cameraForward = new THREE.Vector3();
 
 export class PlayerController {
   public readonly camera: THREE.PerspectiveCamera;
@@ -43,7 +44,11 @@ export class PlayerController {
   private readonly playerSpawn: THREE.Vector3;
   private readonly getGroundHeight: (x: number, z: number) => number;
   private readonly worldBounds: WorldBounds;
+  private readonly scene: THREE.Scene;
   private readonly audio: AudioManager;
+  private readonly flashlight: THREE.SpotLight;
+  private readonly flashlightTarget = new THREE.Object3D();
+  private flashlightOn = true;
   private settings: GameSettings;
 
   private onUnlockCallback: (() => void) | null = null;
@@ -57,7 +62,8 @@ export class PlayerController {
     settings: GameSettings,
     playerSpawn: THREE.Vector3,
     getGroundHeight: (x: number, z: number) => number,
-    worldBounds: WorldBounds
+    worldBounds: WorldBounds,
+    scene: THREE.Scene
   ) {
     this.camera = camera;
     this.camera.rotation.order = 'YXZ';
@@ -68,8 +74,15 @@ export class PlayerController {
     this.playerSpawn = playerSpawn.clone();
     this.getGroundHeight = getGroundHeight;
     this.worldBounds = { ...worldBounds };
+    this.scene = scene;
+    this.flashlight = new THREE.SpotLight(0xffe7c7, 0, 40, Math.PI / 7, 0.5, 1.5);
+    this.flashlight.name = 'Player flashlight';
+    this.flashlight.castShadow = false;
+    this.flashlight.target = this.flashlightTarget;
+    this.scene.add(this.flashlight, this.flashlightTarget);
 
     this.bindEvents();
+    this.updateFlashlightQuality();
     this.reset();
   }
 
@@ -82,6 +95,7 @@ export class PlayerController {
     this.settings = { ...settings };
     this.camera.fov = settings.fov;
     this.camera.updateProjectionMatrix();
+    this.updateFlashlightQuality();
   }
 
   public setAiming(aiming: boolean): void {
@@ -327,6 +341,7 @@ export class PlayerController {
       Math.PI / 2 - 0.06
     );
     this.camera.rotation.set(clampedPitch, this.yaw + this.recoilYaw, 0, 'YXZ');
+    this.syncFlashlight();
 
     // Subtle sprint FOV boost
     const targetFov = this.isAiming
@@ -342,6 +357,10 @@ export class PlayerController {
 
   private readonly onKeyDown = (e: KeyboardEvent) => {
     this.keys[e.code] = true;
+    if (e.code === 'KeyF' && !e.repeat && this.isPointerLocked) {
+      this.flashlightOn = !this.flashlightOn;
+      this.updateFlashlightVisibility();
+    }
   };
 
   private readonly onKeyUp = (e: KeyboardEvent) => {
@@ -366,6 +385,7 @@ export class PlayerController {
   private readonly onPointerLockChange = () => {
     const locked = document.pointerLockElement === this.domElement;
     this.isPointerLocked = locked;
+    this.updateFlashlightVisibility();
     if (locked) {
       this.onLockCallback?.();
     } else {
@@ -386,6 +406,26 @@ export class PlayerController {
     window.removeEventListener('keyup', this.onKeyUp);
     document.removeEventListener('mousemove', this.onMouseMove);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    this.scene.remove(this.flashlight, this.flashlightTarget);
     this.exitLock();
+  }
+
+  private updateFlashlightQuality(): void {
+    const quality = this.settings.graphicsQuality;
+    this.flashlight.intensity = quality === 'high' ? 72 : quality === 'medium' ? 50 : 30;
+    this.flashlight.distance = quality === 'high' ? 48 : quality === 'medium' ? 36 : 26;
+    this.updateFlashlightVisibility();
+  }
+
+  private updateFlashlightVisibility(): void {
+    this.flashlight.visible = this.isPointerLocked && this.flashlightOn;
+  }
+
+  private syncFlashlight(): void {
+    this.camera.getWorldDirection(_cameraForward);
+    this.flashlight.position.copy(this.camera.position);
+    this.flashlight.target.position
+      .copy(this.camera.position)
+      .addScaledVector(_cameraForward, this.flashlight.distance);
   }
 }

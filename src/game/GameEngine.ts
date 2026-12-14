@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { AudioManager } from './AudioManager';
 import { crazyGamesSDK } from './CrazyGamesSDK';
 import { EnemyManager } from './EnemyAI';
@@ -19,6 +25,35 @@ export interface EngineCallbacks {
   onContextLost: (lost: boolean) => void;
 }
 
+const CINEMATIC_GRADE_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    contrast: { value: 1.04 },
+    vignetteStrength: { value: 0.18 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float contrast;
+    uniform float vignetteStrength;
+    varying vec2 vUv;
+    void main() {
+      vec4 source = texture2D(tDiffuse, vUv);
+      vec3 color = (source.rgb - 0.5) * contrast + 0.5;
+      color *= vec3(1.02, 1.0, 0.98);
+      float edge = smoothstep(0.35, 0.78, length(vUv - 0.5));
+      color *= 1.0 - edge * vignetteStrength;
+      gl_FragColor = vec4(color, source.a);
+    }
+  `,
+};
+
 export class GameEngine {
   private readonly container: HTMLElement;
   private readonly callbacks: EngineCallbacks;
@@ -28,6 +63,7 @@ export class GameEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly environment: FrostfallEnvironment;
+  private composer: EffectComposer | null = null;
   private readonly audio: AudioManager;
   private readonly player: PlayerController;
   private readonly weapons: WeaponSystem;
@@ -92,8 +128,10 @@ export class GameEngine {
     this.environment = buildFrostfallEnvironment(
       this.scene,
       this.settings.graphicsQuality,
-      this.isSoftwareGl
+      this.isSoftwareGl,
+      this.renderer.capabilities.getMaxAnisotropy()
     );
+    this.configurePostProcessing(this.settings.graphicsQuality);
 
     this.audio = new AudioManager(this.settings);
     this.player = new PlayerController(
@@ -104,7 +142,8 @@ export class GameEngine {
       this.settings,
       this.environment.playerSpawn,
       this.environment.getGroundHeight,
-      this.environment.worldBounds
+      this.environment.worldBounds,
+      this.scene
     );
     this.weapons = new WeaponSystem(
       this.camera,
@@ -250,6 +289,7 @@ export class GameEngine {
     this.applyPixelRatio();
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && next.graphicsQuality !== 'low';
     this.environment.setQuality(next.graphicsQuality, this.isSoftwareGl);
+    this.configurePostProcessing(next.graphicsQuality);
     this.weapons.setQuality(next.graphicsQuality, this.isSoftwareGl);
   }
 
@@ -312,7 +352,11 @@ export class GameEngine {
       const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
       this.step(dt);
-      this.renderer.render(this.scene, this.camera);
+      if (this.composer) {
+        this.composer.render(dt);
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
 
       if (this.isSoftwareGl) {
         this.afterDraw(tick);
@@ -503,6 +547,8 @@ export class GameEngine {
     this.camera.updateProjectionMatrix();
     this.applyPixelRatio();
     this.renderer.setSize(w, h);
+    this.composer?.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer?.setSize(w, h);
   };
 
   private readonly onMouseDown = (e: MouseEvent) => {
@@ -590,6 +636,37 @@ export class GameEngine {
     this.callbacks.onContextLost(false);
   };
 
+  private configurePostProcessing(quality: GameSettings['graphicsQuality']): void {
+    if (this.composer) {
+      for (const pass of this.composer.passes) pass.dispose();
+      this.composer.dispose();
+      this.composer = null;
+    }
+    if (this.isSoftwareGl || quality === 'low') return;
+
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const composer = new EffectComposer(this.renderer);
+    composer.setPixelRatio(this.renderer.getPixelRatio());
+    composer.setSize(width, height);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+
+    if (quality === 'high') {
+      const ssaoPass = new SSAOPass(this.scene, this.camera, width, height);
+      ssaoPass.kernelRadius = 8;
+      ssaoPass.minDistance = 0.005;
+      ssaoPass.maxDistance = 0.12;
+      composer.addPass(ssaoPass);
+    }
+
+    composer.addPass(new ShaderPass(CINEMATIC_GRADE_SHADER));
+    if (quality === 'high') {
+      composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), 0.18, 0.35, 0.86));
+    }
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+  }
+
   private bindEvents(): void {
     window.addEventListener('resize', this.onResize);
     window.addEventListener('mousedown', this.onMouseDown);
@@ -625,6 +702,11 @@ export class GameEngine {
     this.enemies.dispose();
     this.environment.dispose();
     this.audio.dispose();
+    if (this.composer) {
+      for (const pass of this.composer.passes) pass.dispose();
+      this.composer.dispose();
+      this.composer = null;
+    }
 
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {

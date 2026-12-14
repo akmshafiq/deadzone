@@ -1,9 +1,70 @@
 import * as THREE from 'three';
 
-interface SurfaceTextureSet {
+export interface SurfaceTextureSet {
   color: THREE.CanvasTexture;
   normal: THREE.CanvasTexture;
   roughness: THREE.CanvasTexture;
+}
+
+export function createSnowSurfaceTexture(maxAnisotropy: number): SurfaceTextureSet {
+  const size = 256;
+  const color = makeCanvas(size, '#d4e0e5');
+  const height = makeCanvas(size, '#808080');
+  const roughness = makeCanvas(size, '#dedede');
+  let seed = 0x5eeda11;
+  const random = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 0x100000000;
+  };
+
+  for (let i = 0; i < 1600; i++) {
+    const x = random() * size;
+    const y = random() * size;
+    const radius = 0.35 + random() * 1.8;
+    const shade = Math.floor(115 + random() * 90);
+    color.context.fillStyle = `rgba(${shade}, ${shade + 8}, ${shade + 12}, ${0.08 + random() * 0.2})`;
+    color.context.beginPath();
+    color.context.arc(x, y, radius, 0, Math.PI * 2);
+    color.context.fill();
+    const heightValue = Math.floor(105 + random() * 55);
+    height.context.fillStyle = `rgba(${heightValue}, ${heightValue}, ${heightValue}, 0.35)`;
+    height.context.beginPath();
+    height.context.arc(x, y, radius * 1.4, 0, Math.PI * 2);
+    height.context.fill();
+  }
+
+  for (let i = 0; i < 36; i++) {
+    const y = random() * size;
+    const bend = (random() - 0.5) * 28;
+    const alpha = 0.025 + random() * 0.07;
+    color.context.strokeStyle = `rgba(93, 111, 121, ${alpha})`;
+    color.context.lineWidth = 1 + random() * 3;
+    color.context.beginPath();
+    color.context.moveTo(0, y);
+    color.context.bezierCurveTo(size * 0.3, y + bend, size * 0.7, y - bend, size, y + bend * 0.4);
+    color.context.stroke();
+    height.context.strokeStyle = `rgba(65, 65, 65, ${alpha * 2})`;
+    height.context.lineWidth = color.context.lineWidth;
+    height.context.beginPath();
+    height.context.moveTo(0, y);
+    height.context.bezierCurveTo(size * 0.3, y + bend, size * 0.7, y - bend, size, y + bend * 0.4);
+    height.context.stroke();
+    roughness.context.strokeStyle = `rgba(255, 255, 255, ${alpha * 1.5})`;
+    roughness.context.lineWidth = 1;
+    roughness.context.beginPath();
+    roughness.context.moveTo(0, y + 2);
+    roughness.context.bezierCurveTo(size * 0.3, y + bend + 2, size * 0.7, y - bend + 2, size, y + bend * 0.4 + 2);
+    roughness.context.stroke();
+  }
+
+  return makeSurfaceSet(
+    color.canvas,
+    height.canvas,
+    roughness.canvas,
+    18,
+    18,
+    Math.min(8, Math.max(1, maxAnisotropy))
+  );
 }
 
 export interface ProceduralTextureSet {

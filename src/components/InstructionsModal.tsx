@@ -48,6 +48,10 @@ export const InstructionsModal: React.FC<InstructionsModalProps> = ({ onClose })
                 <span className="font-mono text-zinc-100">Hold Right Click</span>
               </div>
               <div className="flex justify-between py-1 border-b border-zinc-900">
+                <span className="text-zinc-400">Toggle Flashlight</span>
+                <span className="font-mono text-zinc-100">F</span>
+              </div>
+              <div className="flex justify-between py-1 border-b border-zinc-900">
                 <span className="text-zinc-400">Reload Magazine</span>
                 <span className="font-mono text-zinc-100">R</span>
               </div>

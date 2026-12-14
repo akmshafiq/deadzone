@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { buildFrostfallGeography } from './FrostfallGeography';
 import { buildFrostfallLocations } from './FrostfallLocations';
 import { buildFrostfallNature } from './FrostfallNature';
+import { createSnowSurfaceTexture } from './Textures';
 import { AABBCollider, GraphicsQuality, SpawnPoint, WorldBounds } from './types';
 
 export interface FrostfallEnvironment {
@@ -27,6 +28,7 @@ const WORLD_BOUNDS: WorldBounds = {
 };
 const PLAYER_SPAWN = new THREE.Vector3(0, 0, -140);
 const GRID_STEP = (WORLD_HALF_SIZE * 2) / TERRAIN_SEGMENTS;
+const MAX_SNOW_PARTICLES = 260;
 const MOUNTAIN_PEAKS: Array<{
   x: number;
   z: number;
@@ -148,6 +150,7 @@ export function getFrostfallGroundHeight(x: number, z: number): number {
 function createTerrainGeometry(): THREE.BufferGeometry {
   const vertexCount = (TERRAIN_SEGMENTS + 1) ** 2;
   const positions = new Float32Array(vertexCount * 3);
+  const uvs = new Float32Array(vertexCount * 2);
   const colors = new Float32Array(vertexCount * 3);
   const indices: number[] = [];
   const snow = new THREE.Color(0xe9f3f8);
@@ -165,6 +168,8 @@ function createTerrainGeometry(): THREE.BufferGeometry {
       positions[index * 3] = x;
       positions[index * 3 + 1] = height;
       positions[index * 3 + 2] = z;
+      uvs[index * 2] = (x + WORLD_HALF_SIZE) / (WORLD_HALF_SIZE * 2);
+      uvs[index * 2 + 1] = (z + WORLD_HALF_SIZE) / (WORLD_HALF_SIZE * 2);
 
       const left = calculateTerrainHeight(x - GRID_STEP, z);
       const right = calculateTerrainHeight(x + GRID_STEP, z);
@@ -196,6 +201,7 @@ function createTerrainGeometry(): THREE.BufferGeometry {
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
@@ -206,7 +212,8 @@ function createTerrainGeometry(): THREE.BufferGeometry {
 export function buildFrostfallEnvironment(
   scene: THREE.Scene,
   quality: GraphicsQuality,
-  isSoftwareGl: boolean
+  isSoftwareGl: boolean,
+  maxAnisotropy: number
 ): FrostfallEnvironment {
   const group = new THREE.Group();
   const raycastTargets: THREE.Object3D[] = [];
@@ -221,28 +228,49 @@ export function buildFrostfallEnvironment(
     materials.push(material);
     return material;
   };
+  const textureAnisotropy = isSoftwareGl
+    ? 1
+    : Math.min(maxAnisotropy, quality === 'high' ? 8 : quality === 'medium' ? 4 : 1);
+  const snowTextures = createSnowSurfaceTexture(textureAnisotropy);
 
-  scene.background = new THREE.Color(0xb9cbd5);
-  scene.fog = new THREE.Fog(0xb9cbd5, 160, 520);
-  group.add(new THREE.HemisphereLight(0xe7f4ff, 0x69757a, 1.45));
+  scene.background = new THREE.Color(0x202c36);
+  scene.fog = new THREE.FogExp2(0x263640, 0.0032);
+  group.add(new THREE.HemisphereLight(0x849fb5, 0x252a2d, 0.72));
 
-  const sunlight = new THREE.DirectionalLight(0xfff4df, 2.0);
+  const sunlight = new THREE.DirectionalLight(0xffd5a1, 1.25);
   sunlight.position.set(-42, 78, -24);
   sunlight.shadow.camera.near = 1;
-  sunlight.shadow.camera.far = 340;
-  sunlight.shadow.camera.left = -165;
-  sunlight.shadow.camera.right = 165;
-  sunlight.shadow.camera.top = 165;
-  sunlight.shadow.camera.bottom = -165;
-  sunlight.shadow.bias = -0.0004;
-  sunlight.shadow.normalBias = 0.025;
+  sunlight.shadow.camera.far = 280;
+  sunlight.shadow.camera.left = -150;
+  sunlight.shadow.camera.right = 150;
+  sunlight.shadow.camera.top = 150;
+  sunlight.shadow.camera.bottom = -150;
+  sunlight.shadow.bias = -0.00035;
+  sunlight.shadow.normalBias = 0.02;
   group.add(sunlight);
+
+  const warmRimLight = new THREE.DirectionalLight(0xf39b57, 0.22);
+  warmRimLight.position.set(65, 24, 48);
+  group.add(warmRimLight);
+
+  const landmarkLights = [
+    { light: new THREE.PointLight(0xffad68, 0, 26, 2), position: new THREE.Vector3(-70, 5, 40), intensity: 8 },
+    { light: new THREE.PointLight(0xff9852, 0, 24, 2), position: new THREE.Vector3(82, 5, 40), intensity: 7 },
+    { light: new THREE.PointLight(0x8bc9e8, 0, 25, 2), position: new THREE.Vector3(68, 5, -65), intensity: 6 },
+  ];
+  for (const landmark of landmarkLights) {
+    landmark.light.position.copy(landmark.position);
+    group.add(landmark.light);
+  }
 
   const terrainMaterial = trackMaterial(
     new THREE.MeshStandardMaterial({
+      map: snowTextures.color,
+      normalMap: snowTextures.normal,
+      roughnessMap: snowTextures.roughness,
       vertexColors: true,
-      roughness: 0.98,
-      metalness: 0,
+      roughness: 0.92,
+      metalness: 0.015,
     })
   );
   const terrain = new THREE.Mesh(trackGeometry(createTerrainGeometry()), terrainMaterial);
@@ -255,13 +283,49 @@ export function buildFrostfallEnvironment(
   raycastTargets.push(...geography.raycastTargets);
   colliders.push(...geography.colliders);
 
-  const locations = buildFrostfallLocations(group, getFrostfallGroundHeight);
+  const locations = buildFrostfallLocations(
+    group,
+    getFrostfallGroundHeight,
+    snowTextures,
+    quality,
+    isSoftwareGl,
+    textureAnisotropy
+  );
   raycastTargets.push(...locations.raycastTargets);
   colliders.push(...locations.colliders);
 
   const nature = buildFrostfallNature(group, getFrostfallGroundHeight, colliders);
   raycastTargets.push(...nature.raycastTargets);
   colliders.push(...nature.colliders);
+
+  const snowPositions = new Float32Array(MAX_SNOW_PARTICLES * 3);
+  const snowBases = new Float32Array(MAX_SNOW_PARTICLES * 3);
+  let snowSeed = 0x71a4c39;
+  const randomSnow = () => {
+    snowSeed = (snowSeed * 1664525 + 1013904223) >>> 0;
+    return snowSeed / 0x100000000;
+  };
+  for (let i = 0; i < MAX_SNOW_PARTICLES; i++) {
+    snowBases[i * 3] = (randomSnow() - 0.5) * WORLD_HALF_SIZE * 2;
+    snowBases[i * 3 + 1] = randomSnow() * 18;
+    snowBases[i * 3 + 2] = (randomSnow() - 0.5) * WORLD_HALF_SIZE * 2;
+  }
+  const snowGeometry = trackGeometry(new THREE.BufferGeometry());
+  snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+  const snowMaterial = trackMaterial(
+    new THREE.PointsMaterial({
+      color: 0xd7e9f2,
+      size: 0.065,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      sizeAttenuation: true,
+    })
+  );
+  const snowfall = new THREE.Points(snowGeometry, snowMaterial);
+  snowfall.name = 'Wind-driven snowfall';
+  snowfall.frustumCulled = false;
+  group.add(snowfall);
 
   const spawnLayout: Array<[number, number]> = [
     [-26, -118], [26, -118],
@@ -281,13 +345,56 @@ export function buildFrostfallEnvironment(
 
   scene.add(group);
 
+  let landmarkLightScale = 0;
   const setQuality = (nextQuality: GraphicsQuality, softwareGl: boolean) => {
     sunlight.castShadow = !softwareGl && nextQuality !== 'low';
-    const shadowResolution = nextQuality === 'high' ? 1536 : nextQuality === 'medium' ? 1024 : 512;
+    const shadowResolution = nextQuality === 'high' ? 2048 : nextQuality === 'medium' ? 1024 : 512;
     if (sunlight.shadow.mapSize.width !== shadowResolution) {
       sunlight.shadow.mapSize.set(shadowResolution, shadowResolution);
       sunlight.shadow.map?.dispose();
       sunlight.shadow.map = null;
+    }
+    terrainMaterial.normalMap = nextQuality === 'low' ? null : snowTextures.normal;
+    terrainMaterial.roughnessMap = nextQuality === 'high' ? snowTextures.roughness : null;
+    terrainMaterial.normalScale.set(nextQuality === 'high' ? 0.52 : 0.32, nextQuality === 'high' ? 0.52 : 0.32);
+    terrainMaterial.needsUpdate = true;
+    locations.setQuality(nextQuality, softwareGl);
+    landmarkLightScale = softwareGl || nextQuality === 'low' ? 0 : nextQuality === 'high' ? 1 : 0.65;
+    for (let i = 0; i < landmarkLights.length; i++) {
+      const landmark = landmarkLights[i];
+      const enabled = landmarkLightScale > 0 && (nextQuality === 'high' || i === 0);
+      landmark.light.visible = enabled;
+      landmark.light.intensity = enabled ? landmark.intensity * landmarkLightScale : 0;
+    }
+    const particleCount = softwareGl ? 0 : nextQuality === 'high' ? MAX_SNOW_PARTICLES : nextQuality === 'medium' ? 96 : 0;
+    snowfall.visible = particleCount > 0;
+    snowGeometry.setDrawRange(0, particleCount);
+  };
+
+  const update = (elapsedTime: number) => {
+    const positions = snowGeometry.attributes.position as THREE.BufferAttribute;
+    const particleCount = snowGeometry.drawRange.count;
+    for (let i = 0; i < particleCount; i++) {
+      const x = snowBases[i * 3];
+      const baseHeight = snowBases[i * 3 + 1];
+      const z = snowBases[i * 3 + 2];
+      const y = calculateTerrainHeight(x, z) + 1 + ((baseHeight + elapsedTime * 0.8) % 18);
+      positions.setXYZ(
+        i,
+        x + Math.sin(elapsedTime * 0.35 + z) * 0.32,
+        y,
+        z + Math.cos(elapsedTime * 0.28 + x) * 0.24
+      );
+    }
+    positions.needsUpdate = particleCount > 0;
+    for (let i = 0; i < landmarkLights.length; i++) {
+      const light = landmarkLights[i].light;
+      if (light.visible) {
+        light.intensity =
+          landmarkLights[i].intensity *
+          landmarkLightScale *
+          (0.97 + Math.sin(elapsedTime * (2.1 + i * 0.3) + i) * 0.03);
+      }
     }
   };
 
@@ -298,6 +405,9 @@ export function buildFrostfallEnvironment(
     nature.dispose();
     for (const geometry of geometries) geometry.dispose();
     for (const material of materials) material.dispose();
+    snowTextures.color.dispose();
+    snowTextures.normal.dispose();
+    snowTextures.roughness.dispose();
   };
 
   setQuality(quality, isSoftwareGl);
@@ -310,7 +420,7 @@ export function buildFrostfallEnvironment(
     playerSpawn,
     worldBounds: { ...WORLD_BOUNDS },
     getGroundHeight: geography.getGroundHeight,
-    update: () => {},
+    update,
     setQuality,
     dispose,
   };
