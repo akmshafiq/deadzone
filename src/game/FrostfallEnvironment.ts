@@ -233,11 +233,11 @@ export function buildFrostfallEnvironment(
     : Math.min(maxAnisotropy, quality === 'high' ? 8 : quality === 'medium' ? 4 : 1);
   const snowTextures = createSnowSurfaceTexture(textureAnisotropy);
 
-  scene.background = new THREE.Color(0x202c36);
-  scene.fog = new THREE.FogExp2(0x263640, 0.0032);
-  group.add(new THREE.HemisphereLight(0x849fb5, 0x252a2d, 0.72));
+  scene.background = new THREE.Color(0xb9cbd5);
+  scene.fog = new THREE.Fog(0xb9cbd5, 160, 520);
+  group.add(new THREE.HemisphereLight(0xe7f4ff, 0x69757a, 1.45));
 
-  const sunlight = new THREE.DirectionalLight(0xffd5a1, 1.25);
+  const sunlight = new THREE.DirectionalLight(0xfff4df, 2.0);
   sunlight.position.set(-42, 78, -24);
   sunlight.shadow.camera.near = 1;
   sunlight.shadow.camera.far = 280;
